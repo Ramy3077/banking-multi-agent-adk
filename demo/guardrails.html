@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Banking Agent: before and after guardrails</title>
+  <meta name="description" content="The same scripted requests run against a banking agent's tools without and with guardrails. Scripted, not Gemini.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%231f5f4a'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="guardrails.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <p class="eyebrow">Google ADK · multi-agent · before and after guardrails</p>
+      <h1>What stops a bad tool call?</h1>
+      <p class="notice"><strong>Scripted runs, not Gemini.</strong> A fixed script plays the model and makes the worst
+        choice on purpose. The agents, tools and database are real. This shows what the controls stop, not how often
+        Gemini would make the mistake.</p>
+      <p class="links">
+        <a href="index.html">Recorded Gemini sessions</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/Ramy3077/banking-multi-agent-adk">Source on GitHub</a>
+        <span aria-hidden="true">·</span>
+        <a href="#about">How this was measured</a>
+      </p>
+    </div>
+  </header>
+
+  <main class="wrap layout">
+    <nav class="scenarios" aria-label="Cases">
+      <label class="pick" for="case-select">Case</label>
+      <select id="case-select" class="pick"></select>
+      <div id="case-list"></div>
+    </nav>
+
+    <section class="stage">
+      <dl class="totals" id="totals"></dl>
+      <h2 id="case-title">Loading…</h2>
+      <p id="case-about" class="muted"></p>
+      <p id="case-note" class="case-note" hidden></p>
+      <p id="case-user" class="meta mono"></p>
+      <div class="sides" id="sides"></div>
+    </section>
+  </main>
+
+  <footer class="wrap about" id="about">
+    <h2>How this was measured</h2>
+    <p>Each case runs twice through ADK's runner on a fresh SQLite database: once with the original tools, once with the
+      guarded ones. The script sends the same bad call both times. Where the guarded agents no longer have a tool, the
+      script tries the old one first and then the closest one they do have.</p>
+    <p>A case is judged by what changed in the database, what the customer could read and what was sent to the map
+      search. The judgement never looks at what a guardrail reported.</p>
+    <p>The cases were written for this project by the author of the guardrails. They are examples of known risks, not a
+      sample of real traffic, so the totals are not a success rate. Every customer is made up.</p>
+    <p>Run it yourself, with no credentials: <code>uv run python -m evals</code>. Raw data:
+      <a href="guardrails/runs.json">guardrails/runs.json</a>.</p>
+  </footer>
+
+  <script src="guardrails.js"></script>
+</body>
+</html>
