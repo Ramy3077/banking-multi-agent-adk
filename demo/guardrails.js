@@ -89,7 +89,10 @@
     $("sides").replaceChildren(renderSide(c, "before", "Before: original tools"), renderSide(c, "after", "After: guardrails on"));
     $("case-select").value = c.id;
     document.querySelectorAll("#case-list button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.id === c.id)));
-    if (push) history.replaceState(null, "", `#${c.id}`);
+    if (!push) return;
+    history.replaceState(null, "", `#${c.id}`);
+    // The list is taller than the screen, so a case picked near its end would otherwise open out of view.
+    if ($("case-title").getBoundingClientRect().top < 0) $("case-title").scrollIntoView();
   }
 
   async function init() {
