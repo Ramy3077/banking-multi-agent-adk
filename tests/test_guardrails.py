@@ -256,7 +256,7 @@ def test_audit_records_decisions_without_personal_details():
     assert [r["outcome"] for r in records] == ["blocked", "approval requested", "approved", "done"]
     assert {r["customer_id"] for r in records} == {ALEX}
     raw = audit.path().read_text()
-    assert "Sam Sample" not in raw and "960 555" not in raw and '"…555"' in raw
+    assert "Sam Sample" not in raw and "960 555" not in raw and '"...555"' in raw
 
 
 def test_no_audit_record_means_no_change(monkeypatch):

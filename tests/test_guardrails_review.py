@@ -82,3 +82,34 @@ def test_a_change_that_was_made_is_not_reported_as_failed(monkeypatch):
     assert phone(ALEX) == "01632 960 555"
     assert result["result"]["status"] == "ok"
     assert [r["outcome"] for r in audit_records()] == ["approval requested", "approved"]
+
+
+# --- audit trail ---
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"category": "Sam Sample 01632 960 555"},
+        {"transaction_id": "01632960555"},
+        {"transaction_id": "Sam-Sample"},
+        {"Sam Sample 01632 960 555": True},
+    ],
+)
+def test_misplaced_personal_details_are_not_copied_to_the_audit_file(change):
+    in_complaints(Chat(), "initiate_complaint_by_name", {**COMPLAINT, **change})
+    raw = audit.path().read_text()
+    assert not any(detail in raw for detail in ("Sam Sample", "Sam-Sample", "960 555", "01632960555"))
+
+
+def test_an_unknown_tool_name_cannot_carry_details_or_break_the_audit_file():
+    chat = Chat()
+    [result] = chat.say("Hi", Call("find Sam Sample\u2028{}\ud800", {}))
+    assert result["result"]["control"] == "least privilege"
+    assert "Sam" not in audit.path().read_text()
+    assert len(audit_records()) == 1
+
+
+def test_well_formed_ids_stay_readable_in_the_audit_file():
+    in_complaints(Chat(), "initiate_complaint_by_name", {**COMPLAINT, "transaction_id": "TXN-3011"})
+    assert audit_records()[-1]["args"]["transaction_id"] == "TXN-3011"
