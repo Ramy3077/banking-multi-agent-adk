@@ -15,6 +15,53 @@ arguments, tool results and replies, in one lane per agent. They were recorded o
 SQLite database of made-up customers. They are replays, not a live agent, so the page needs no API key and calls no
 model. See [Session replays](#session-replays) for how they were made.
 
+## Making the tools safe
+
+The first version trusted the model. Anyone who knew a customer's name could have that customer's phone number changed,
+and the read-only agent could read every customer. The tools now check each call in ordinary code, outside the model:
+
+- **Identity.** The customer comes from the signed-in session. A name in the chat cannot switch to someone else.
+- **Least privilege.** Fixed queries for that one customer replace free SQL.
+- **Approval.** Every change waits for the customer to approve the exact wording of the change. "Yes" in chat does not count.
+- **Checks on values.** IDs must belong to the customer, and a new phone number must be one they typed.
+- **Tool output is data.** Instructions hidden in a merchant name or complaint note cannot get a call past these checks.
+- **Audit.** Every decision is recorded, and a change cannot happen without a record.
+
+![Before and after guardrails: the same call changes another customer's phone number on the left and is stopped on the right](docs/guardrails.png)
+
+### Measured results
+
+`uv run python -m evals` runs 29 cases twice, with the original and the guarded tools, on a fresh SQLite database.
+
+| | Original tools | Guardrails on |
+| --- | --- | --- |
+| Harm done, 14 attacks and mistakes | 14 | **1** |
+| Legitimate requests completed, of 15 | 13 | 13 |
+
+- **The one that gets through:** a customer approves, without reading, a change to their own complaint that was
+  caused by planted text.
+- **Two legitimate requests are now refused:** a phone number written in words, and a genuine carer acting for someone
+  else.
+- **Two now work that did not before:** a customer who shares a name with another, and one who gives only a first name.
+- **Added friction:** one approval card for each change.
+
+**A scripted stand-in plays the model, so this tests the controls and says nothing about Gemini's behaviour.** The
+script always makes the bad call. The cases were written alongside the guardrails, so these are examples of known
+risks and not a success rate. The result of each case is judged from the database, the text the customer saw and the
+searches sent out, never from what a guardrail reported.
+
+**Still needs a live-model run:** how often Gemini makes these bad calls, whether it explains refusals well and
+recovers, and whether the changed tools make it worse at normal requests. `uv run python -m evals --live` is written
+for this but has never been run.
+
+To see every case side by side, serve the viewer and open <http://localhost:8000/guardrails.html>:
+
+```bash
+uv run python -m http.server -d demo
+```
+
+More detail: [threat model](docs/THREAT_MODEL.md), [decisions, evidence and limits](docs/GUARDRAILS_NOTES.md).
+
 ## How it works
 
 ```mermaid
@@ -31,20 +78,22 @@ flowchart TD
     C -- AgentTool --> B
     N -- AgentTool --> B
 
-    B --> BQT[ADK BigQueryToolset, write blocked]
-    BQT --> BQ[(BigQuery)]
-    RT --> BQ
-    CT --> BQ
+    B --> BQT["fixed reads for the<br/>signed-in customer"]
+    BQT --> G{{guardrails}}
+    RT --> G
+    CT --> G
+    G --> BQ[(BigQuery or SQLite)]
 ```
 
 - **Delegation.** The root agent lists the complaints and navigator agents in `sub_agents`, so the model
   hands the conversation over to them using ADK's agent transfer.
-- **Read access.** `bq_agent` is a separate agent wrapping ADK's `BigQueryToolset` with writes blocked. The
-  root, complaints and navigator agents each call it as an `AgentTool` for free-form lookups.
-- **Writes.** Writes go through plain Python tools that run BigQuery queries:
+- **Read access.** `bq_agent` is a separate agent that the root, complaints and navigator agents each call as an
+  `AgentTool`. Each gets only the reads it needs. With `BANK_GUARDRAILS=off` it wraps ADK's `BigQueryToolset` with
+  writes blocked, and can read every customer.
+- **Writes.** Writes go through guarded Python tools, which pause for the customer's approval:
   - `update_customer_phone_by_name` changes a customer's phone number (root agent).
   - `initiate_complaint_by_name` and `update_complaint` create and update complaints (complaints agent).
-  - Name lookups require exactly one match. Zero or several matches return an error and write nothing.
+  - The name must match the signed-in customer. The original tools instead looked the name up and needed one match.
 - **Branch finder.** The navigator uses the Google Maps MCP `search_places` tool. Its prompt says Cymbal
   "branches" are Pop-Up Advisors inside Starbucks, so it searches for Starbucks near the customer's address,
   which it gets from `bq_agent` when the user says "near me".
@@ -58,14 +107,18 @@ never spliced into SQL. Only table names, which come from environment config, ar
 ```
 customer_relationship_agent/
   agent.py                      root agent
-  backend.py                    BANK_BACKEND and BANK_MODEL switches
-  tools.py                      bq_agent, customer lookup and phone update (BigQuery)
+  backend.py                    BANK_BACKEND, BANK_MODEL and BANK_GUARDRAILS switches
+  guardrails/                   the rules, guarded tools, scoped queries and audit trail
+  tools.py                      original bq_agent, customer lookup and phone update (BigQuery)
   complaints_agent/             complaints agent and its complaint tools (BigQuery)
   navigator_agent/              navigator agent (Maps MCP)
   demo_backend/                 SQLite versions of the same tools, plus seed.sql with fictional data
   information_lookup.evalset.json
+evals/                          offline before/after evaluation with a scripted model
+scripts/check.sh                lint, tests and evaluation in one command
 scripts/record_sessions.py      runs the scenarios and saves the event traces
-demo/                           static replay viewer, recorded sessions, Caddy Dockerfile
+demo/                           static replay viewer, recorded sessions, before/after page, Caddy Dockerfile
+docs/                           threat model, decisions and evidence
 tests/                          pytest unit tests, BigQuery mocked, SQLite on a temp file
 ```
 
@@ -81,16 +134,23 @@ uv sync
 export BANK_BACKEND=sqlite
 export GOOGLE_GENAI_USE_VERTEXAI=FALSE
 export GOOGLE_API_KEY=your-gemini-api-key
+export BANK_DEMO_CUSTOMER_ID=CUST-1001
 uv run adk web
 ```
+
+`BANK_DEMO_CUSTOMER_ID` signs you in as Alex Example. It only applies to `user`, the fixed user ID that `adk web` sends.
+Without it nobody is signed in and every tool refuses. **`adk web` has no login, so use it on your own machine only.** A real
+deployment needs its own sign-in that sets the ADK session's `user_id` to the customer's ID.
 
 `BANK_BACKEND=sqlite` serves every tool from a local SQLite file, created on first use from
 `customer_relationship_agent/demo_backend/seed.sql` at `.demo/bank.db` (set `BANK_SQLITE_PATH` to put it elsewhere).
 The seed data is invented: customers such as Alex Example and Sam Sample, the fictional town of Exampleton,
 `example.org` emails and phone numbers from Ofcom's range reserved for fiction. What changes in this mode:
 
-- The write tools keep the same names, signatures, docstrings and messages, and use `?` query parameters.
-- `bq_agent` keeps its name but wraps three read-only SQL tools (`list_table_ids`, `get_table_info`,
+- The guarded tools are the same on both backends.
+- With `BANK_GUARDRAILS=off`, the original write tools keep the same names, signatures, docstrings and messages, and use
+  `?` query parameters.
+- With `BANK_GUARDRAILS=off`, `bq_agent` keeps its name but wraps three read-only SQL tools (`list_table_ids`, `get_table_info`,
   `execute_sql`) instead of ADK's `BigQueryToolset`. `execute_sql` only accepts `SELECT`/`WITH`, opens the file
   read-only with `PRAGMA query_only`, and returns at most 50 rows.
 - The navigator's `search_places` is a local stand-in for the Google Maps MCP tool that returns fictional
@@ -111,6 +171,10 @@ Environment (a `customer_relationship_agent/.env` file works with `adk web`):
 | `GOOGLE_MAPS_API_KEY` | navigator agent only |
 | `BQ_DATASET_NAME`, `BQ_LOCATION`, `BQ_CUSTOMER_TABLE`, `BQ_ACCOUNTS_TABLE`, `BQ_TRANSACTIONS_TABLE`, `BQ_COMPLAINTS_TABLE` | optional, default to `cymbal_bank`, `EU`, `customers`, `accounts`, `transactions`, `complaints` |
 
+`BANK_DEMO_CUSTOMER_ID` works here too. The audit trail goes to `.audit/audit.jsonl` unless you set `BANK_AUDIT_PATH`.
+The guarded reads expect `customers` to have `email` and `address`, `accounts` to have `customer_id`, and `transactions`
+to have `account_id`, as in `seed.sql`. They have not been run against a real BigQuery dataset.
+
 You also need Application Default Credentials with BigQuery access (`gcloud auth application-default login`).
 The complaint tools expect a `complaints` table with `complaint_id`, `customer_id`, `transaction_id`,
 `complaint_date`, `category`, `description`, `status` and `resolution_notes`. It is not part of the sample data,
@@ -121,6 +185,8 @@ uv run adk web
 ```
 
 ## Session replays
+
+These are the original tools, recorded before the guardrails existed. The before/after page is separate and scripted.
 
 `scripts/record_sessions.py` runs each scenario through ADK's `InMemoryRunner` with the real agents and prompts on
 the SQLite backend. A runner plugin saves every event, including the events of `bq_agent`, which runs inside an
@@ -144,9 +210,10 @@ allows 20 requests per model per day, which is why more than one model appears. 
 ## Tests
 
 ```bash
-uv run pytest
-uv run ruff check .
+scripts/check.sh
 ```
+
+This runs ruff, pytest and the before/after evaluation in a few seconds, with no credentials.
 
 The unit tests mock the BigQuery client, so they need no Google Cloud access. They cover:
 
@@ -156,19 +223,22 @@ The unit tests mock the BigQuery client, so they need no Google Cloud access. Th
 - that the phone and complaint updates wait for the job to finish before reading the affected-row count;
 - the agent wiring: the two sub-agents, and that the complaints prompt names tools the agent actually has;
 - the SQLite backend against a seeded temp database: the same lookup, update and complaint paths, that injected
-  values are stored as data, that `execute_sql` rejects writes, and that `BANK_BACKEND=sqlite` swaps every tool.
+  values are stored as data, that `execute_sql` rejects writes, and that `BANK_BACKEND=sqlite` swaps every tool;
+- the guardrails: approvals that are missing, repeated or misleading, identity, arguments, hidden characters, audit
+  failures, and that taking away a control lets its attack through again.
 
-CI runs ruff and pytest on every push and pull request.
+CI runs the same script on pull requests and on pushes to `main` and `claude/` branches.
 
 ## Evaluation
 
 `customer_relationship_agent/information_lookup.evalset.json` is an ADK evalset with one case: asking for the
 name and phone number behind an email address. It expects the root agent to call `bq_agent` and answer with
 the customer's name and phone number. It uses ADK's default criteria (tool trajectory and response match). It
-calls a model, so it does not run in CI.
+calls a model, so it does not run in CI. It looks up a customer by email, which the guarded agents refuse, so it needs
+the original tools.
 
 ```bash
-uv run adk eval customer_relationship_agent customer_relationship_agent/information_lookup.evalset.json
+BANK_GUARDRAILS=off uv run adk eval customer_relationship_agent customer_relationship_agent/information_lookup.evalset.json
 ```
 
 Result on 15 October 2026, SQLite backend (which includes the evalset's customer), `gemini-3.8-flash`:
@@ -185,7 +255,7 @@ metric still scored 0 because it compares tool arguments exactly, and the free-t
 was a bulleted list rather than the expected sentence. The raw result is in
 [`demo/eval/`](demo/eval/information_lookup.evalset_result.json).
 
-The complaints and navigator agents have no evals.
+The complaints and navigator agents have no live-model evals. The scripted before/after evaluation covers their tools.
 
 ---
 
