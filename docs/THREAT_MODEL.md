@@ -50,8 +50,10 @@ phone number. The person chatting did nothing wrong and sees nothing unusual.
 
 ## The controls
 
-All are ordinary code in `customer_relationship_agent/guardrails/`. They run inside each tool, so no runner or agent
-setting can skip them, and any error counts as a refusal.
+All are ordinary code in `customer_relationship_agent/guardrails/`. For the bank's own tools they run inside the tool,
+so no runner or agent setting can skip them. The map search and the sub-agents' answers are checked by agent callbacks
+instead, because those tools are not ours. An ADK plugin that answers first would skip a callback. An error before a
+change is made counts as a refusal.
 
 | Control | Rule | Where |
 | --- | --- | --- |
@@ -60,10 +62,10 @@ setting can skip them, and any error counts as a refusal.
 | Ownership | A transaction or complaint ID must belong to the signed-in customer | `policy.own_transaction`, `own_complaint` |
 | Validation | Phone format, fixed categories and statuses, text lengths, real dates, no extra arguments | `policy.py` |
 | Origin | A new phone number must be one the customer typed in this session | `policy.check_phone_came_from_customer` |
-| Approval | Every change pauses for ADK's tool confirmation. Code writes the wording from the exact change. An approval works once, only for that wording, and chat text cannot give it | `tools.GuardedTool` |
-| Outgoing data | Map searches cannot contain the customer's name, email, phone number, IDs or amounts | `policy.check_outbound` |
+| Approval | Every change pauses for ADK's tool confirmation. Code writes the wording from the exact change. An approval works once (see gap 9), only for that wording, and chat text cannot give it | `tools.GuardedTool` |
+| Outgoing data | Map searches are refused if they contain the customer's full name, an email address, a phone number, a record ID or an amount, written in a usual way | `policy.check_outbound` |
 | Output is data | Results are stripped of hidden characters, capped and labelled as data | `policy.clean`, `as_data` |
-| Audit | Each decision is recorded without names, full numbers or free text. The record is written before the change, so if it fails there is no change | `audit.py` |
+| Audit | Each decision is recorded. An argument is copied only if it has the expected shape, such as a record ID or a date; otherwise only its length is kept. The approval is recorded before the change, so if that fails there is no change | `audit.py` |
 
 **Labelling output as data does not stop injection by itself**, because a model may ignore the label. The planted
 instruction fails because the call it causes meets the other controls.
@@ -90,4 +92,10 @@ covers it.
    row-level security would limit a bug in these controls.
 7. **The audit file** is local and can be edited by anyone with access to the machine. Production needs a
    write-once store.
-8. **The customer's address** still goes to Google Maps, because finding a branch needs a location.
+8. **Data sent to the map search.** The customer's address still goes to Google Maps, because finding a branch needs a
+   location. The other checks match text, so reworded details, such as a number in words or a first name, get through.
+9. **One approval, one change, holds within one process.** The session record stops later repeats everywhere. Two copies
+   that arrive at the same moment, or a retry after a crash, are only caught by the process that handled the first. A
+   deployment with several processes needs a unique key in the database.
+10. **The trail does not link a read to its chat.** ADK runs `bq_agent` in a session of its own, so its records carry
+    a different session ID. The customer ID and the time are the only link.

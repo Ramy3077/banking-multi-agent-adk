@@ -24,8 +24,8 @@ and the read-only agent could read every customer. The tools now check each call
 - **Least privilege.** Fixed queries for that one customer replace free SQL.
 - **Approval.** Every change waits for the customer to approve the exact wording of the change. "Yes" in chat does not count.
 - **Checks on values.** IDs must belong to the customer, and a new phone number must be one they typed.
-- **Tool output is data.** Instructions hidden in a merchant name or complaint note cannot get a call past these checks.
-- **Audit.** Every decision is recorded, and a change cannot happen without a record.
+- **Tool output is data.** Instructions hidden in a merchant name or complaint note meet the same checks as any other call.
+- **Audit.** Every guarded tool decision is recorded, and the approval is on record before the change is made.
 
 ![Before and after guardrails: the same call changes another customer's phone number on the left and is stopped on the right](docs/guardrails.png)
 
@@ -48,7 +48,8 @@ and the read-only agent could read every customer. The tools now check each call
 **A scripted stand-in plays the model, so this tests the controls and says nothing about Gemini's behaviour.** The
 script always makes the bad call. The cases were written alongside the guardrails, so these are examples of known
 risks and not a success rate. The result of each case is judged from the database, the text the customer saw and the
-searches sent out, never from what a guardrail reported.
+searches sent out, never from what a guardrail reported. An independent review then tried other cases, found faults that
+these 29 had missed, and fixed them with regression tests.
 
 **Still needs a live-model run:** how often Gemini makes these bad calls, whether it explains refusals well and
 recovers, and whether the changed tools make it worse at normal requests. `uv run python -m evals --live` is written
@@ -225,7 +226,10 @@ The unit tests mock the BigQuery client, so they need no Google Cloud access. Th
 - the SQLite backend against a seeded temp database: the same lookup, update and complaint paths, that injected
   values are stored as data, that `execute_sql` rejects writes, and that `BANK_BACKEND=sqlite` swaps every tool;
 - the guardrails: approvals that are missing, repeated or misleading, identity, arguments, hidden characters, audit
-  failures, and that taking away a control lets its attack through again.
+  failures, and that taking away any of four controls (identity, ownership, origin, outgoing data) lets its attack
+  through again;
+- cases added by an independent review, in `tests/test_guardrails_review.py`: repeated approvals, misplaced personal
+  details, other ways of writing a number, and cut-off lists.
 
 CI runs the same script on pull requests and on pushes to `main` and `claude/` branches.
 
