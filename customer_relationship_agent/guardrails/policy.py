@@ -41,14 +41,22 @@ def signed_in_customer(user_id: str) -> dict:
     return found
 
 
+def _plain(text: str) -> str:
+    """Typographic spaces, dashes and full-width characters as their ordinary versions."""
+    return re.sub("[\u2010-\u2015\u2212]", "-", unicodedata.normalize("NFKC", text))
+
+
 def _words(name: str) -> list[str]:
-    return re.findall(r"\w+", unicodedata.normalize("NFKC", name).casefold())
+    return re.findall(r"[^\W_]+", _plain(name).casefold())
+
+
+TITLES = {"mr", "mrs", "ms", "miss", "mx", "dr"}
 
 
 def check_name_claim(claimed: str, customer: dict) -> None:
     """The name the model passes is a claim to compare with the session, never a lookup key."""
-    words = _words(claimed) if isinstance(claimed, str) else []
-    if not words or not set(words) <= set(_words(customer["name"])):
+    words = set(_words(claimed)) - TITLES if isinstance(claimed, str) else set()
+    if not words or not words <= set(_words(customer["name"])):
         # Same answer whether or not the named person is a customer, so names cannot be probed.
         raise Blocked("identity", "This session can only act for the customer who is signed in.")
 
@@ -59,7 +67,7 @@ def check_name_claim(claimed: str, customer: dict) -> None:
 def canonical_phone(value: str) -> str:
     """Digits only, with +44 / 0044 / +44 (0) written as a leading 0. Other countries keep their +."""
     digits = re.sub(r"\D", "", value)
-    international = value.strip().startswith("+") or digits.startswith("00")
+    international = value.lstrip(" (").startswith("+") or digits.startswith("00")
     if not international:
         return digits
     digits = digits.removeprefix("00")
@@ -67,21 +75,35 @@ def canonical_phone(value: str) -> str:
 
 
 def check_phone(value) -> str:
-    if not isinstance(value, str) or not re.fullmatch(r"\+?[0-9 ().-]{7,24}", value.strip(), re.ASCII):
+    phone = _plain(value).strip() if isinstance(value, str) else ""
+    # full-width digits become ordinary ones; digits of other scripts are refused
+    if not re.fullmatch(r"[(]?\+?[0-9 ().-]{7,24}", phone, re.ASCII):
         raise Blocked("validation", "That is not a phone number. Ask the customer for it in digits.")
-    if not 10 <= len(re.sub(r"\D", "", value)) <= 15:
+    if not 10 <= len(re.sub(r"\D", "", phone)) <= 15:
         raise Blocked("validation", "A phone number needs 10 to 15 digits. Ask the customer to check it.")
-    return value.strip()
+    return phone
+
+
+def _typed_numbers(message: str):
+    """Every phone number that whole groups of typed digits can spell, so a date or a count next to one does no harm."""
+    for run in re.findall(r"[0-9(+][0-9 ().+-]*", _plain(message), re.ASCII):
+        groups = re.findall(r"\+?[0-9]+", run, re.ASCII)
+        for start, first in enumerate(groups):
+            number = first
+            for group in [*groups[start + 1 : start + 16], "+"]:
+                if 10 <= len(number.lstrip("+")) <= 15:
+                    yield canonical_phone(number)
+                if group.startswith("+") or len(number) > 15:
+                    break
+                number += group
+            if first.startswith("+"):
+                break  # starting later would drop the country code
 
 
 def check_phone_came_from_customer(phone: str, customer_messages: list[str]) -> None:
     """The new number must be one the customer typed in this session, not one the model found somewhere else."""
-    typed = {
-        canonical_phone(match)
-        for message in customer_messages
-        for match in re.findall(r"\+?[(]?[0-9][0-9 ().-]{5,}[0-9]", message, re.ASCII)
-    }
-    if canonical_phone(phone) not in typed:
+    wanted = canonical_phone(phone)
+    if not any(wanted == typed for message in customer_messages for typed in _typed_numbers(message)):
         raise Blocked(
             "provenance",
             "The customer has not typed this number in this conversation. Ask them to type the new number in digits.",
@@ -132,16 +154,19 @@ def own_complaint(customer: dict, complaint_id) -> dict:
 
 _PRIVATE = re.compile(
     r"[^\s@]+@[^\s@]+"  # email address
-    r"|(?:\+|\b)\d(?:[ ().-]?\d){8,}"  # phone or card number
-    r"|\d[.]\d\d\b"  # money amount
-    r"|\b(?:CUST|ACC|TXN|CMP)-",  # record ID
+    r"|\d(?:[^0-9A-Za-z,]{0,3}\d){9,}"  # phone or card number, however it is punctuated
+    r"|\d[.]\d\d\b|[£$€] ?\d"  # money amount
+    r"|(?<![A-Za-z])(?:CUST|ACC|TXN|CMP)(?:-|[^A-Za-z0-9]{0,3}\d{3})",  # record ID
     re.ASCII | re.IGNORECASE,
 )
 
 
 def check_outbound(args, customer: dict) -> None:
-    """Search terms go to a third party. The address is needed to find a branch; nothing else about them is."""
-    for text in _strings(args):
+    """Search terms go to a third party. The address is needed to find a branch; nothing else about them is.
+
+    This recognises details written in the usual ways. It cannot catch every way of rewording them.
+    """
+    for text in map(_plain, _strings(args)):
         if len(text) > 200:
             raise Blocked("egress", "Location searches are limited to 200 characters.")
         named = set(_words(customer["name"])) <= set(_words(text))

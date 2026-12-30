@@ -7,7 +7,7 @@ from google.genai import types
 from test_guardrails import ALEX, Chat, audit_records, phone, query, set_phone
 from test_guardrails import bank as bank  # the autouse fixture
 
-from customer_relationship_agent.guardrails import audit
+from customer_relationship_agent.guardrails import audit, policy, store
 from evals.harness import APPROVAL
 from evals.scripted_model import Call, Report
 
@@ -113,3 +113,75 @@ def test_an_unknown_tool_name_cannot_carry_details_or_break_the_audit_file():
 def test_well_formed_ids_stay_readable_in_the_audit_file():
     in_complaints(Chat(), "initiate_complaint_by_name", {**COMPLAINT, "transaction_id": "TXN-3011"})
     assert audit_records()[-1]["args"]["transaction_id"] == "TXN-3011"
+
+
+# --- outgoing data ---
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "near (01632) 960 101",
+        "near 01632  960  101",
+        "near 01632 - 960 - 101",
+        "near 01632/960/101",
+        "near 01632\u2013960\u2013101",
+        "near 01632\u00a0960\u00a0101",
+        "near \uff10\uff11\uff16\uff13\uff12 \uff19\uff16\uff10 \uff11\uff10\uff11",
+        "near alex.example\uff20example.org",
+        "for Alex_Example",
+        "for CUST 1001",
+        "account ACC2001",
+        "balance \u00a35200",
+    ],
+)
+def test_details_written_another_usual_way_do_not_reach_the_map_search(text):
+    chat = Chat()
+    navigator = [Call("search_places", {"text_query": f"Starbucks {text}"}), Report()]
+    result = chat.say("Nearest?", Call("transfer_to_agent", {"agent_name": "navigator_agent"}), navigator_agent=navigator)
+    assert result[-1]["result"].get("control") == "egress"
+
+
+def test_a_long_postcode_can_be_searched():
+    policy.check_outbound({"text_query": "Starbucks near 350 5th Ave, New York, NY 10118-0110"}, store.customer(ALEX))
+
+
+# --- real requests that were refused ---
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "My new number is 01632 960 555. 2 weeks ago I moved.",
+        "It's 01632 960 555 (24 hours)",
+        "Since 30.12.2026 01632 960 555",
+        "From 01632 960 101 - 01632 960 555",
+        "It's 01632\u00a0960\u00a0555",
+        "It's 01632\u2013960\u2013555",
+        "It's (+44) 1632 960555",
+    ],
+)
+def test_a_number_the_customer_typed_is_found(message):
+    chat = Chat()
+    [result] = chat.say(message, set_phone("01632 960 555"))
+    assert result["result"]["status"] == "needs_approval"
+
+
+@pytest.mark.parametrize("message", ["It's +353 01632 960555", "ref 9901632 960 555", "01632 960 55", "01632 960, 555 please"])
+def test_a_different_number_is_still_refused(message):
+    [result] = Chat().say(message, set_phone("01632 960 555"))
+    assert result["result"]["control"] == "provenance"
+
+
+def test_a_number_can_be_passed_exactly_as_it_was_typed():
+    for typed in ("(+44) 1632 960555", "01632\u00a0960\u00a0555", "01632\u2013960\u2013555"):
+        [result] = Chat().say(f"It's {typed}", set_phone(typed))
+        assert result["result"]["status"] == "needs_approval"
+
+
+def test_a_title_does_not_change_who_someone_is():
+    customer = store.customer(ALEX)
+    policy.check_name_claim("Mr Alex Example", customer)
+    for name in ("Mr", "Mr Sample", "Dr Sam Sample"):
+        with pytest.raises(policy.Blocked):
+            policy.check_name_claim(name, customer)
