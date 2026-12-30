@@ -78,6 +78,9 @@ class GuardedTool(FunctionTool):
                     logger.exception("Change made, but its final audit record could not be written")
                 return {"status": "ok", "result": result}
             log("done")
+            if isinstance(result, list) and len(result) > store.MAX_ROWS:
+                cut = f"Only the first {store.MAX_ROWS} are shown and there are more. Say so, and do not give totals."
+                return {**policy.as_data(result[: store.MAX_ROWS]), "incomplete": cut}
             return policy.as_data(result)
         except Blocked as b:
             log("blocked", control=b.control, reason=b.reason)
@@ -192,7 +195,7 @@ def _create_complaint(customer, messages, customer_name, category, description, 
         about = f" about {policy.clean(t['merchant'], 60)}, {t['transaction_date']}, {t['amount']:.2f} ({t['transaction_id']})"
     elif category == "Dispute":
         raise Blocked("validation", "A dispute needs the ID of one of the customer's transactions.")
-    summary = f"Create a {category} complaint for {customer['name']}{about}: \"{description}\"?"
+    summary = f"Create a {category} complaint for {customer['name']}{about}: {policy.quoted(description, 1000)}?"
     return summary, lambda: store.create_complaint(customer["customer_id"], category, description, transaction_id or None)
 
 
@@ -215,11 +218,12 @@ def _update_complaint(customer, messages, complaint_id, status=None, resolution_
         changes.append(f"change its status from {complaint['status']} to {status}")
     if resolution_notes:
         resolution_notes = policy.check_text(resolution_notes, "The notes", 1, 1000)
-        changes.append(f'set its notes to "{resolution_notes}"')
+        old, new = complaint["resolution_notes"], policy.quoted(resolution_notes, 1000)
+        changes.append(f"replace its notes {policy.quoted(old)} with {new}" if old else f"set its notes to {new}")
     if not changes:
         raise Blocked("validation", "Give a new status, new notes, or both.")
-    about = policy.clean(complaint["description"], 120)
-    summary = f"For complaint {complaint['complaint_id']} (\"{about}\"), {' and '.join(changes)}?"
+    about = policy.quoted(complaint["description"], 120)
+    summary = f"For complaint {complaint['complaint_id']} ({about}), {' and '.join(changes)}?"
     return summary, lambda: store.update_complaint(complaint["complaint_id"], status, resolution_notes)
 
 

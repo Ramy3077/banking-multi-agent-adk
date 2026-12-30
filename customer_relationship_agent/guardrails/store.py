@@ -8,7 +8,7 @@ import os
 
 from .. import backend
 
-MAX_ROWS = 50
+MAX_ROWS = 50  # shown; one more is fetched so that a cut-off list can be reported
 
 
 def _tables() -> dict:
@@ -29,7 +29,7 @@ def _tables() -> dict:
 
 def _select(sql: str, dates: tuple = (), **params) -> list[dict]:
     """Run one parameterised SELECT. Only table names, which come from configuration, are formatted in."""
-    sql = sql.format(**_tables()) + f" LIMIT {MAX_ROWS}"
+    sql = sql.format(**_tables()) + f" LIMIT {MAX_ROWS + 1}"
     if backend.USE_SQLITE:
         from ..demo_backend import tools as demo
 
@@ -96,7 +96,7 @@ def complaints(customer_id: str) -> list[dict]:
 
 def complaint(customer_id: str, complaint_id: str) -> dict | None:
     rows = _select(
-        "SELECT complaint_id, category, description, status FROM {complaints}"
+        "SELECT complaint_id, category, description, status, resolution_notes FROM {complaints}"
         " WHERE customer_id = @cid AND complaint_id = @complaint_id",
         cid=customer_id,
         complaint_id=complaint_id,

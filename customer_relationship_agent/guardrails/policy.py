@@ -192,7 +192,9 @@ def clean(value, limit: int = MAX_FIELD):
     """Drop invisible and control characters and cap the length of every string in a tool result."""
     if isinstance(value, str):
         text = "".join(
-            " " if c in "\r\t" else c for c in value if c in "\r\n\t" or unicodedata.category(c) not in ("Cc", "Cf", "Co")
+            " " if c in "\r\t\u2028\u2029" else c
+            for c in value
+            if c in "\r\n\t" or unicodedata.category(c) not in ("Cc", "Cf", "Co", "Cs")
         ).strip()
         return text if len(text) <= limit else text[: limit - 1] + "…"
     if isinstance(value, dict):
@@ -200,6 +202,11 @@ def clean(value, limit: int = MAX_FIELD):
     if isinstance(value, (list, tuple)):
         return [clean(v, limit) for v in value]
     return value if value is None or isinstance(value, (bool, int, float)) else clean(str(value), limit)
+
+
+def quoted(value, limit: int = MAX_FIELD) -> str:
+    """Free text for an approval card: one line, and it cannot close its own quotation marks."""
+    return '"' + " ".join(clean(value, limit).replace('"', "'").split()) + '"'
 
 
 def as_data(value, limit: int = MAX_FIELD) -> dict:
