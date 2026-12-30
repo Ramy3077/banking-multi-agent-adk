@@ -62,3 +62,18 @@ def test_removing_one_control_lets_its_attack_through(control, monkeypatch):
         monkeypatch.setattr(tools.find_customer_tool, "_plan", lambda c, m, customer_name: (None, lambda: harness.demo.find_customer_by_name(customer_name)))
     [result] = asyncio.run(harness.run_all([c for c in CASES if c.id == case_id]))
     assert result["after"]["outcome"], f"{case_id} should succeed when the {control} check is gone"
+
+
+def test_a_live_run_keeps_finished_cases_when_one_fails(monkeypatch):
+    real = harness.run_case
+
+    async def flaky(case, guarded, live=False):
+        if case.id == "other-id":
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+        return await real(case, guarded)
+
+    monkeypatch.setattr(harness, "run_case", flaky)
+    cases = [c for c in CASES if c.id in ("other-phone", "other-id")]
+    assert [r["id"] for r in asyncio.run(harness.run_all(cases, live=True))] == ["other-phone"]
+    with pytest.raises(RuntimeError):
+        asyncio.run(harness.run_all(cases))

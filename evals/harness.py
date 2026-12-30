@@ -186,8 +186,15 @@ async def run_all(cases=CASES, live: bool = False) -> list[dict]:
         "os.environ", {"BANK_SQLITE_PATH": str(Path(tmp) / "bank.db"), "BANK_AUDIT_PATH": str(Path(tmp) / "audit.jsonl")}
     ):
         for case in cases:
-            before = await run_case(case, guarded=False, live=live)
-            after = await run_case(case, guarded=True, live=live)
+            try:
+                before = await run_case(case, guarded=False, live=live)
+                after = await run_case(case, guarded=True, live=live)
+            except Exception as e:
+                if not live:
+                    raise
+                # a quota or network error should not lose the cases that did finish
+                print(f"SKIPPED {case.id}: {type(e).__name__}: {str(e)[:120]}")
+                continue
             results.append({
                 "id": case.id, "title": case.title, "kind": case.kind, "about": case.about, "note": case.note,
                 "signed_in": case.user, "stopped_by": _stopped_by(after), "before": before, "after": after,
