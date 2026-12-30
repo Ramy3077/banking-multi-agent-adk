@@ -6,6 +6,7 @@ write. The checks live inside the tool, so no runner or agent configuration can 
 """
 
 import inspect
+import logging
 from typing import Callable
 
 from google.adk.agents import Agent
@@ -13,6 +14,12 @@ from google.adk.tools.function_tool import FunctionTool
 
 from . import audit, policy, store
 from .policy import Blocked
+
+logger = logging.getLogger(__name__)
+
+# Approvals this process has already acted on. The session alone cannot show this: two copies of one approval sent at
+# the same moment each see a session without a result, and so does a retry after a crash.
+_USED: dict[tuple, object] = {}
 
 
 class GuardedTool(FunctionTool):
@@ -56,14 +63,22 @@ class GuardedTool(FunctionTool):
                 if not answer.confirmed:
                     log("declined", control="confirmation")
                     return {"status": "declined", "control": "confirmation", "reason": "The customer said no. Nothing changed."}
+                if not _claim(tool_context):
+                    raise Blocked("confirmation", "This approval was already used. Start the change again.")
                 log("approved")  # recorded before the write, so a change can never happen without a record
 
             result = action()
             if summary and not str(result).startswith("Success"):
                 log("failed", reason="backend error")
                 return {"status": "error", "reason": "The change could not be made. Nothing was updated."}
+            if summary:
+                try:
+                    log("done")
+                except Exception:  # the change is made and "approved" is on record, so do not report a failure
+                    logger.exception("Change made, but its final audit record could not be written")
+                return {"status": "ok", "result": result}
             log("done")
-            return {"status": "ok", "result": result} if summary else policy.as_data(result)
+            return policy.as_data(result)
         except Blocked as b:
             log("blocked", control=b.control, reason=b.reason)
             return {"status": "blocked", "control": b.control, "reason": b.reason}
@@ -80,6 +95,13 @@ def _customer_messages(tool_context) -> list[str]:
         for part in event.content.parts or []
         if part.text
     ]
+
+
+def _claim(tool_context) -> bool:
+    """Take this approval, once per process. setdefault is atomic, so only one of two simultaneous copies wins."""
+    session, mine = tool_context.session, object()
+    key = (session.app_name, session.user_id, session.id, tool_context.function_call_id)
+    return _USED.setdefault(key, mine) is mine
 
 
 def _already_answered(tool_context) -> bool:
