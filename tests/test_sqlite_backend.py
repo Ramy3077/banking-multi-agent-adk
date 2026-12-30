@@ -200,7 +200,7 @@ print(json.dumps({
     "bq_module": bq.tools[0].__module__,
 }))
 """
-    env = {**os.environ, "BANK_BACKEND": "sqlite"}
+    env = {**os.environ, "BANK_BACKEND": "sqlite", "BANK_GUARDRAILS": "off"}
     out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True, cwd=REPO)
     got = json.loads(out.stdout.strip().splitlines()[-1])
     assert got["root"] == ["bq_agent", "find_customer_by_name", "update_customer_phone_by_name"]

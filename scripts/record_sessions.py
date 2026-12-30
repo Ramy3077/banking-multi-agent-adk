@@ -23,6 +23,10 @@ sys.path.insert(0, str(REPO))
 if os.environ.get("BANK_BACKEND") != "sqlite":
     sys.exit("Set BANK_BACKEND=sqlite; this script only records against the fictional demo data.")
 
+# These recordings show the original tools. The guarded agents need a signed-in customer and approval cards, which
+# these scenarios do not have; `python -m evals --live` runs those.
+os.environ["BANK_GUARDRAILS"] = "off"
+
 from google.adk.plugins.base_plugin import BasePlugin  # noqa: E402
 from google.adk.runners import InMemoryRunner  # noqa: E402
 from google.genai import types  # noqa: E402

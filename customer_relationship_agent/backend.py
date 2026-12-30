@@ -17,3 +17,7 @@ USE_SQLITE = BACKEND == "sqlite"
 # Gemini model for every agent. gemini-2.5-flash is what the project was built on; BANK_MODEL lets you pick
 # another one, for example when an API key cannot use 2.5 Flash.
 MODEL = os.environ.get("BANK_MODEL", "gemini-2.5-flash")
+
+# Guardrails (guardrails/) are on unless BANK_GUARDRAILS is exactly "off". "off" rebuilds the original agents, which
+# trust whatever name the model passes; it exists for the before/after comparison and for the recorded sessions.
+GUARDRAILS = os.environ.get("BANK_GUARDRAILS", "on").strip().lower() != "off"

@@ -15,3 +15,9 @@ customer_relationship_agent/.env
 
 # Demo SQLite database (recreated from customer_relationship_agent/demo_backend/seed.sql)
 .demo/
+
+# Guardrail audit trail
+.audit/
+
+# Live evaluation output
+.evals/

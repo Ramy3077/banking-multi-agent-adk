@@ -1,6 +1,6 @@
 import os
 
-from customer_relationship_agent.agent import root_agent
+from customer_relationship_agent.agent import build_root_agent, root_agent
 
 
 def test_root_delegates_to_two_sub_agents():
@@ -19,11 +19,24 @@ def test_prompts_only_name_tools_the_agents_have():
     assert "create_complaint" not in prompt
 
 
+def test_unguarded_agents_still_use_the_original_bigquery_agent():
+    from customer_relationship_agent import tools
+
+    assert build_root_agent(guarded=False).tools[0].agent is tools.bigquery_agent
+
+
+def test_guardrails_are_on_by_default():
+    from customer_relationship_agent.guardrails.tools import GuardedTool
+
+    if "BANK_GUARDRAILS" not in os.environ:
+        assert all(isinstance(t, GuardedTool) for t in root_agent.tools[1:])
+        assert all(isinstance(t, GuardedTool) for t in root_agent.tools[0].agent.tools)
+
+
 def test_default_backend_is_bigquery_on_gemini_2_5_flash():
-    from customer_relationship_agent import backend, tools
+    from customer_relationship_agent import backend
 
     if "BANK_BACKEND" not in os.environ:
         assert backend.USE_SQLITE is False
-        assert root_agent.tools[0].agent is tools.bigquery_agent
     if "BANK_MODEL" not in os.environ:
         assert {root_agent.model, *(a.model for a in root_agent.sub_agents)} == {"gemini-2.5-flash"}
